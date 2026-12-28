@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import html
 import math
 from collections import defaultdict
 from dataclasses import dataclass
@@ -232,45 +231,6 @@ def format_line_for_team(game: Game, team: str) -> str:
     return f"{team_line:+g}"
 
 
-def write_detail_csv(path: Path, rows: Sequence[PostLionsRow]) -> None:
-    fields = [
-        "season", "lions_week", "lions_game_type", "lions_date", "lions_game_id",
-        "opponent", "next_game_week", "next_game_type", "next_game_date",
-        "days_after_lions", "next_game_id", "next_game_venue", "next_game_against",
-        "opponent_score", "other_team_score", "opponent_line", "su_margin",
-        "su_result", "ats_margin", "ats_result",
-    ]
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
-        writer.writeheader()
-        for row in rows:
-            game = row.next_game
-            writer.writerow(
-                {
-                    "season": row.season,
-                    "lions_week": row.lions_game.week,
-                    "lions_game_type": row.lions_game.game_type,
-                    "lions_date": row.lions_game.played_on.isoformat(),
-                    "lions_game_id": row.lions_game.game_id,
-                    "opponent": row.opponent,
-                    "next_game_week": game.week,
-                    "next_game_type": game.game_type,
-                    "next_game_date": game.played_on.isoformat(),
-                    "days_after_lions": (game.played_on - row.lions_game.played_on).days,
-                    "next_game_id": game.game_id,
-                    "next_game_venue": game.venue_for(row.opponent),
-                    "next_game_against": game.opponent_of(row.opponent),
-                    "opponent_score": format_score(game.team_score(row.opponent)),
-                    "other_team_score": format_score(game.opponent_score(row.opponent)),
-                    "opponent_line": format_line_for_team(game, row.opponent),
-                    "su_margin": f"{row.su_margin:g}",
-                    "su_result": outcome(row.su_margin),
-                    "ats_margin": f"{row.ats_margin:g}",
-                    "ats_result": outcome(row.ats_margin, "P"),
-                }
-            )
-
-
 def summaries(
     seasons: Sequence[int], lions_games: Sequence[Game], rows: Sequence[PostLionsRow]
 ) -> list[dict[str, str]]:
@@ -316,118 +276,6 @@ def summaries(
             }
         )
     return output
-
-
-def write_summary_csv(path: Path, rows: Sequence[dict[str, str]]) -> None:
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def svg_text(x: float, y: float, text: str, size: int = 16, **attrs: str) -> str:
-    extra = " ".join(f'{key.replace("_", "-")}="{html.escape(value)}"' for key, value in attrs.items())
-    return f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" {extra}>{html.escape(text)}</text>'
-
-
-def write_rate_chart(path: Path, summary_rows: Sequence[dict[str, str]]) -> None:
-    width, height = 1200, 700
-    left, right, top, bottom = 130, 60, 135, 110
-    plot_w, plot_h = width - left - right, height - top - bottom
-    summary_rows = [row for row in summary_rows if row["season"] != "Combined"]
-    seasons = [row["season"] for row in summary_rows]
-    su_rates = []
-    ats_rates = []
-    counts = []
-    for row in summary_rows:
-        su_w, su_l, *_ = [int(value) for value in row["opponents_next_game_su"].split("-")]
-        ats_w, ats_l, *_ = [int(value) for value in row["opponents_next_game_ats"].split("-")]
-        su_rates.append(su_w / (su_w + su_l))
-        ats_rates.append(ats_w / (ats_w + ats_l))
-        counts.append(int(row["post_lions_games"]))
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#fbfaf7"/>',
-        svg_text(left, 52, "Lions opponents in their next game", 30, font_family="Arial, sans-serif", font_weight="700", fill="#20262e"),
-        svg_text(left, 84, "Straight-up and ATS win rates by NFL season; pushes excluded from rate", 17, font_family="Arial, sans-serif", fill="#5d6670"),
-    ]
-    for tick in range(0, 101, 20):
-        y = top + plot_h * (1 - tick / 100)
-        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" stroke="#d9dce0" stroke-width="1"/>')
-        parts.append(svg_text(left - 18, y + 6, f"{tick}%", 14, font_family="Arial, sans-serif", text_anchor="end", fill="#5d6670"))
-    benchmark_y = top + plot_h * 0.5
-    parts.append(f'<line x1="{left}" y1="{benchmark_y:.1f}" x2="{left + plot_w}" y2="{benchmark_y:.1f}" stroke="#30363d" stroke-width="2" stroke-dasharray="8 7"/>')
-    parts.append(svg_text(left + plot_w - 4, benchmark_y - 10, "50% reference", 14, font_family="Arial, sans-serif", text_anchor="end", fill="#30363d"))
-
-    group_w = plot_w / len(seasons)
-    bar_w = min(120, group_w * 0.27)
-    colors = ("#35689a", "#d58b2b")
-    for index, season in enumerate(seasons):
-        center = left + group_w * (index + 0.5)
-        for offset, value, color, label in (
-            (-bar_w * 0.58, su_rates[index], colors[0], "SU"),
-            (bar_w * 0.58, ats_rates[index], colors[1], "ATS"),
-        ):
-            x = center + offset - bar_w / 2
-            y = top + plot_h * (1 - value)
-            h = plot_h * value
-            parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{h:.1f}" rx="4" fill="{color}" stroke="#28313a" stroke-width="1"/>')
-            parts.append(svg_text(x + bar_w / 2, y - 12, f"{value:.1%}", 18, font_family="Arial, sans-serif", font_weight="700", text_anchor="middle", fill="#20262e"))
-            parts.append(svg_text(x + bar_w / 2, top + plot_h + 28, label, 14, font_family="Arial, sans-serif", text_anchor="middle", fill="#5d6670"))
-        parts.append(svg_text(center, top + plot_h + 63, season, 20, font_family="Arial, sans-serif", font_weight="700", text_anchor="middle", fill="#20262e"))
-        parts.append(svg_text(center, top + plot_h + 88, f"n={counts[index]} post-Lions games", 14, font_family="Arial, sans-serif", text_anchor="middle", fill="#5d6670"))
-    parts.append('</svg>')
-    path.write_text("\n".join(parts), encoding="utf-8")
-
-
-def write_cumulative_chart(path: Path, rows: Sequence[PostLionsRow]) -> None:
-    width, height = 1200, 760
-    left, right, top, bottom = 115, 70, 135, 110
-    plot_w, plot_h = width - left - right, height - top - bottom
-    rows = sorted(rows, key=lambda row: (row.next_game.played_on, row.next_game.game_id))
-    values = []
-    total = 0
-    for row in rows:
-        # A fade wins when the post-Lions opponent fails to cover.
-        total += -1 if row.ats_margin > EPSILON else 1 if row.ats_margin < -EPSILON else 0
-        values.append(total)
-    y_min = min(0, min(values)) - 1
-    y_max = max(0, max(values)) + 1
-
-    def x_pos(index: int) -> float:
-        return left + (plot_w * index / max(1, len(values) - 1))
-
-    def y_pos(value: float) -> float:
-        return top + plot_h * (y_max - value) / (y_max - y_min)
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" fill="#fbfaf7"/>',
-        svg_text(left, 52, "Cumulative ATS units from fading post-Lions opponents", 30, font_family="Arial, sans-serif", font_weight="700", fill="#20262e"),
-        svg_text(left, 84, "One unit per game: win +1, loss -1, push 0; ordered by next-game date", 17, font_family="Arial, sans-serif", fill="#5d6670"),
-    ]
-    for tick in range(math.ceil(y_min), math.floor(y_max) + 1, 2):
-        y = y_pos(tick)
-        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}" stroke="#d9dce0" stroke-width="1"/>')
-        parts.append(svg_text(left - 18, y + 6, f"{tick:+d}", 14, font_family="Arial, sans-serif", text_anchor="end", fill="#5d6670"))
-    zero_y = y_pos(0)
-    parts.append(f'<line x1="{left}" y1="{zero_y:.1f}" x2="{left + plot_w}" y2="{zero_y:.1f}" stroke="#30363d" stroke-width="2"/>')
-    points = " ".join(f"{x_pos(i):.1f},{y_pos(value):.1f}" for i, value in enumerate(values))
-    parts.append(f'<polyline points="{points}" fill="none" stroke="#35689a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>')
-    for index, (row, value) in enumerate(zip(rows, values)):
-        color = "#35689a" if row.ats_margin < -EPSILON else "#d58b2b" if row.ats_margin > EPSILON else "#ffffff"
-        parts.append(f'<circle cx="{x_pos(index):.1f}" cy="{y_pos(value):.1f}" r="5" fill="{color}" stroke="#28313a" stroke-width="1.5"><title>{html.escape(str(row.season))} {html.escape(row.opponent)}: fade {"W" if row.ats_margin < -EPSILON else "L" if row.ats_margin > EPSILON else "P"}; cumulative {value:+d}</title></circle>')
-    for season in sorted(set(row.season for row in rows)):
-        indices = [index for index, row in enumerate(rows) if row.season == season]
-        center = (indices[0] + indices[-1]) / 2
-        parts.append(svg_text(x_pos(center), top + plot_h + 52, str(season), 20, font_family="Arial, sans-serif", font_weight="700", text_anchor="middle", fill="#20262e"))
-        if indices[-1] < len(rows) - 1:
-            boundary = (x_pos(indices[-1]) + x_pos(indices[-1] + 1)) / 2
-            parts.append(f'<line x1="{boundary:.1f}" y1="{top}" x2="{boundary:.1f}" y2="{top + plot_h}" stroke="#8b939b" stroke-width="1.5" stroke-dasharray="5 6"/>')
-    parts.append(svg_text(left + plot_w, y_pos(values[-1]) - 12, f"Final: {values[-1]:+d} units", 17, font_family="Arial, sans-serif", font_weight="700", text_anchor="end", fill="#20262e"))
-    parts.append('</svg>')
-    path.write_text("\n".join(parts), encoding="utf-8")
 
 
 def print_report(summary_rows: Sequence[dict[str, str]], detail_rows: Sequence[PostLionsRow]) -> None:

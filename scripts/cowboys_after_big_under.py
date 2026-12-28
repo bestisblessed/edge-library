@@ -41,30 +41,6 @@ class EdgeResult:
 WIN_RETURN_AT_MINUS_110 = 100 / 110
 
 
-def grade_totals(games: pd.DataFrame) -> pd.DataFrame:
-    result = games.copy()
-    result["actual_total"] = result["home_score"] + result["away_score"]
-    result["total_margin"] = result["actual_total"] - result["total_line"]
-    result["total_result"] = np.select(
-        [result["total_margin"] > 0, result["total_margin"] < 0],
-        ["over", "under"],
-        default="push",
-    )
-    return result
-
-
-def grade_home_spread(games: pd.DataFrame) -> pd.DataFrame:
-    result = games.copy()
-    result["home_margin"] = result["home_score"] - result["away_score"]
-    result["home_ats_margin"] = result["home_margin"] - result["spread_line"]
-    result["home_ats_result"] = np.select(
-        [result["home_ats_margin"] > 0, result["home_ats_margin"] < 0],
-        ["cover", "no_cover"],
-        default="push",
-    )
-    return result
-
-
 def flat_bet_profit(results: pd.Series, win_label: str) -> pd.Series:
     return pd.Series(
         np.select(
@@ -249,24 +225,6 @@ def market_summary(
     return pd.DataFrame(rows)
 
 
-def descriptive_summary(
-    frame: pd.DataFrame, group_columns: list[str], value_columns: tuple[str, ...]
-) -> pd.DataFrame:
-    rows = []
-    grouper = group_columns[0] if len(group_columns) == 1 else group_columns
-    for key, group in frame.groupby(grouper, observed=True, dropna=False):
-        keys = (key,) if len(group_columns) == 1 else key
-        row = dict(zip(group_columns, keys))
-        row["games"] = int(len(group))
-        for column in value_columns:
-            row[f"avg_{column}"] = float(group[column].mean())
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
-def safe_ratio(numerator: float, denominator: float) -> float:
-    return numerator / denominator if denominator else math.nan
-
 DIVISIONS = {
     "AFC East": ["BUF", "MIA", "NE", "NYJ"],
     "AFC North": ["BAL", "CIN", "CLE", "PIT"],
@@ -281,12 +239,8 @@ TEAM_TO_DIVISION = {
     team: division for division, teams in DIVISIONS.items() for team in teams
 }
 
-BLUE = "#1f4e79"
-GOLD = "#c69214"
 INK = "#252525"
 GRID = "#d9dde3"
-OVER = "#2e7d32"
-UNDER = "#c62828"
 COVER = "#2e7d32"
 NO_COVER = "#c62828"
 PUSH = "#6b7280"
@@ -298,99 +252,6 @@ def _style(axis) -> None:
     axis.grid(axis="y", color=GRID, linewidth=0.8, alpha=0.8)
     axis.set_axisbelow(True)
     axis.tick_params(axis="x", labelrotation=25)
-
-
-def _rested_after_scoring_chart(result: EdgeResult) -> Figure:
-    games = result.audit.loc[result.audit["qualifies"]].copy()
-    games = games.sort_values(["date", "game_id"]).reset_index(drop=True)
-    figure, axis = plt.subplots(figsize=(12, 6))
-    if games.empty:
-        axis.set_title("No qualifying games")
-        axis.set_xlabel("Game")
-        axis.set_ylabel("Points")
-        _style(axis)
-        figure.tight_layout()
-        return figure
-
-    labels = []
-    for row in games.itertuples(index=False):
-        date_value = pd.Timestamp(row.date).strftime("%Y-%m-%d")
-        side = "vs" if bool(row.is_home) else "@"
-        suffix = " LIVE" if bool(row.is_live) else ""
-        labels.append(f"{date_value}\n{side} {row.opponent}{suffix}")
-    x = np.arange(len(games))
-    result_colors = {"over": OVER, "under": UNDER, "push": PUSH}
-
-    for index, row in games.iterrows():
-        total_line = row["total_line"]
-        actual = row["actual_total"]
-        if pd.notna(total_line) and pd.notna(actual):
-            axis.plot(
-                [index, index],
-                [total_line, actual],
-                color=GRID,
-                linewidth=1.6,
-                zorder=1,
-            )
-            axis.scatter(
-                [index],
-                [actual],
-                color=result_colors.get(row["total_result"], INK),
-                s=70,
-                zorder=3,
-                edgecolors="white",
-                linewidths=0.6,
-            )
-            axis.scatter(
-                [index],
-                [total_line],
-                color=GOLD,
-                marker="s",
-                s=36,
-                zorder=2,
-            )
-        elif pd.notna(total_line):
-            axis.scatter(
-                [index],
-                [total_line],
-                color=LIVE,
-                marker="D",
-                s=70,
-                zorder=3,
-                facecolors="white",
-                edgecolors=LIVE,
-                linewidths=1.6,
-            )
-
-    overs = int(result.metadata.get("claimed_overs", 0))
-    unders = int(result.metadata.get("claimed_unders", 0))
-    pushes = int(result.metadata.get("claimed_pushes", 0))
-    team = result.metadata.get("team", "")
-    axis.scatter([], [], color=OVER, s=70, label="Combined points (over)")
-    axis.scatter([], [], color=UNDER, s=70, label="Combined points (under)")
-    axis.scatter([], [], color=GOLD, marker="s", s=36, label="Closing total")
-    axis.scatter(
-        [],
-        [],
-        color=LIVE,
-        marker="D",
-        s=70,
-        facecolors="white",
-        edgecolors=LIVE,
-        label="Live qualifier (unscored)",
-    )
-    axis.set_xticks(x, labels)
-    axis.set_xlabel("Qualifying game")
-    axis.set_ylabel("Points")
-    axis.set_title(
-        f"{team} extra rest after 24+ previous game: {overs}-{unders}-{pushes} to the over"
-    )
-    axis.set_ylim(bottom=0)
-    axis.legend(frameon=False, loc="upper left")
-    _style(axis)
-    axis.tick_params(axis="x", labelrotation=0, labelsize=7)
-    figure.tight_layout()
-    return figure
 
 
 def _qualifying_ats_margin_chart(result: EdgeResult) -> Figure:
@@ -481,11 +342,7 @@ def _qualifying_ats_margin_chart(result: EdgeResult) -> Figure:
 
 
 def chart_for_result(result: EdgeResult) -> Figure:
-    if result.id == "rested-after-scoring-totals":
-        return _rested_after_scoring_chart(result)
-    if result.id in {"home-underdog", "division-underdog", "after-under"}:
-        return _qualifying_ats_margin_chart(result)
-    raise ValueError(f"No chart contract for edge: {result.id}")
+    return _qualifying_ats_margin_chart(result)
 
 PUBLIC_RESULT = {
     "win": "W",
@@ -657,16 +514,6 @@ def expand_team_games(games: pd.DataFrame) -> pd.DataFrame:
         team_games["opponent_division"]
     ) & team_games["team_division"].notna()
     return team_games
-
-
-def filter_site(frame: pd.DataFrame, site: str) -> pd.DataFrame:
-    if site == "both":
-        return frame
-    if site == "home":
-        return frame.loc[frame["is_home"]].copy()
-    if site == "road":
-        return frame.loc[~frame["is_home"]].copy()
-    raise ValueError(f"site must be home, road, or both; got {site!r}")
 
 
 def public_result_label(value) -> str:
@@ -1035,11 +882,6 @@ def _headline(result: EdgeResult) -> str:
     meta = result.metadata
     team = meta.get("team", "")
     live = meta.get("live_strategy_rows", 0)
-    if "claimed_overs" in meta:
-        return (
-            f"{team} {meta['claimed_overs']}-{meta['claimed_unders']}-"
-            f"{meta['claimed_pushes']} OVER (live {live})"
-        )
     su = f"{meta.get('claimed_su_wins', 0)}-{meta.get('claimed_su_losses', 0)}"
     ats = f"{meta.get('claimed_ats_wins', 0)}-{meta.get('claimed_ats_losses', 0)}"
     su_ties = meta.get("claimed_su_ties") or 0
